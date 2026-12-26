@@ -6,6 +6,15 @@ A visitor fills in a web form. The owner gets a Telegram alert, and every lead c
 
 ![Lead Automation Demo cover](cover-square.png)
 
+## What a client version includes
+
+- Landing/form or webhook intake connected to Telegram, Google Sheets/Excel or CRM
+- Instant owner alert, deduplication, validation, retry and export
+- Admin access protected by secrets; backup and delete-person commands
+- Written scope, setup notes and handover
+
+Starting from **80 USDT** for a small form-to-Telegram/Sheets automation. Larger API/CRM workflows are quoted after written scope. Milestone payment in USDT/USDC. Text-only, asynchronous communication.
+
 ## What it does
 
 - Validates name, contact (email, @telegram or phone) and message
