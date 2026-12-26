@@ -15,7 +15,7 @@
 </head>
 <body>
 <h1>Request a Telegram bot</h1>
-<p>Demo form. Submissions are stored locally and sent to the admin on Telegram.</p>
+<p>Demo form. Please use made-up details. Submissions are stored on this server and sent to its admin on Telegram.</p>
 <form id="lead-form">
   <label>Name <input name="name" required maxlength="80" autocomplete="name"></label>
   <label>Contact (email, @telegram, or phone) <input name="contact" required maxlength="120"></label>
@@ -39,14 +39,14 @@ document.getElementById('lead-form').addEventListener('submit', async (e) => {
   const status = document.getElementById('status');
   const data = Object.fromEntries(new FormData(e.target).entries());
   try {
-    const res = await fetch('/webhook/leads', {
+    const res = await fetch('/submit', {
       method: 'POST',
       headers: {'Content-Type': 'application/json'},
       body: JSON.stringify(data),
     });
     const out = await res.json();
     status.textContent = out.ok
-      ? (out.duplicate ? 'Already received — thank you.' : 'Received. We reply by text message.')
+      ? 'Received. We reply by text message.'
       : ('Error: ' + (out.error || res.status));
     if (out.ok) e.target.reset();
   } catch {

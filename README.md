@@ -1,67 +1,98 @@
 # Lead Form → Telegram + Sheet Automation (demo)
 
-A website form submission becomes an instant Telegram alert for the owner and a
-row you can export to Google Sheets/Excel. Python standard library only.
+A visitor fills in a web form. The owner gets a Telegram alert, and every lead can be exported to Excel or Google Sheets. Python standard library only.
 
-**This is a demo project, not client work.** Sample data only; no real leads.
+**This is a demo project, not client work.** Use made-up data.
 
 ![Lead Automation Demo cover](cover-square.png)
 
 ## What it does
 
-| Step | Behavior |
-| --- | --- |
-| Visitor submits `index.html` form | POST to `/webhook/leads` (JSON or form-encoded) |
-| Validation | Name, contact (email / @telegram / phone), message; length caps; honeypot anti-spam field |
-| Deduplication | Same contact + message returns the existing lead instead of alerting twice |
-| Storage | SQLite (`leads.db`) |
-| Telegram alert | Instant admin notification with name, contact, service, budget, message |
-| Sheet export | `GET /admin/export.csv` (opens in Google Sheets/Excel), formula-injection neutralized |
-| Optional sheet sync | POSTs each lead as JSON to `SHEETS_WEBHOOK_URL` (e.g. a Google Apps Script web app) |
-| Admin list | `GET /admin/leads` JSON, protected by admin secret |
+- Validates name, contact (email, @telegram or phone) and message
+- Saves the lead before sending anything, then retries failed Telegram alerts every minute
+- Ignores the same contact and message repeated within 24 hours
+- Exports all leads as CSV, with spreadsheet formulas neutralized
+- Accepts leads from other systems through a secret-protected webhook
+- Optionally pushes each lead to a Google Sheet
 
-## Security
+## Routes
 
-- Shared-secret header: send `X-Webhook-Secret` when `WEBHOOK_SECRET` is set.
-  Admin endpoints require `X-Admin-Secret` and stay disabled until a secret is configured.
-- Per-IP rate limiting, 16 KB body cap, input length caps, CSV formula neutralization.
-- No secrets in code; everything comes from environment variables.
-
-## Honest limits
-
-- This is not a CRM: no pipeline stages, follow-up reminders, or payments.
-- Sheet sync is CSV export by default; live Google Sheets sync needs your own
-  Apps Script webhook URL (or a custom build with Google API credentials).
-- Leads are stored unencrypted in SQLite; put the service behind HTTPS
-  (reverse proxy) before collecting real customer data.
+| Route | Who | Protection |
+| --- | --- | --- |
+| `GET /`, `POST /submit` | Website visitors | Rate limit, honeypot, size limits |
+| `POST /webhook/leads` | Your other servers | `X-Webhook-Secret` |
+| `GET /admin/leads` (latest 50), `GET /admin/export.csv` (all) | Owner | `X-Admin-Secret` |
+| `GET /health` | Monitoring | None |
 
 ## Run locally
 
 ```bash
-export WEBHOOK_SECRET="change-me"
+export ADMIN_SECRET="$(openssl rand -hex 32)"
+export WEBHOOK_SECRET="$(openssl rand -hex 32)"
 export TELEGRAM_BOT_TOKEN="..."   # from BotFather, never commit
-export ADMIN_CHAT_ID="..."        # admin must /start the bot once
+export ADMIN_CHAT_ID="..."        # send /start to the bot once
 python3 app.py
 # open http://localhost:8080
 ```
 
-| Variable | Default | Purpose |
-| --- | --- | --- |
-| `PORT` | `8080` | HTTP port |
-| `DB_PATH` | `leads.db` | SQLite file |
-| `WEBHOOK_SECRET` | none (demo mode) | Webhook + admin secret |
-| `TELEGRAM_BOT_TOKEN` | none | Enables Telegram alerts |
-| `ADMIN_CHAT_ID` | none | Receives lead alerts |
-| `SHEETS_WEBHOOK_URL` | none | Optional sheet sync webhook |
-
-Test the webhook:
+In the same terminal setup:
 
 ```bash
 curl -X POST localhost:8080/webhook/leads \
-  -H 'Content-Type: application/json' -H 'X-Webhook-Secret: change-me' \
-  -d '{"name":"Alex","contact":"@alex_dev","service":"Telegram order bot","budget":"220 USDT","message":"I need an order bot for my shop."}'
-curl localhost:8080/admin/export.csv -H 'X-Admin-Secret: change-me'
+  -H 'Content-Type: application/json' -H "X-Webhook-Secret: $WEBHOOK_SECRET" \
+  -d '{"name":"Alex","contact":"@alex_dev","message":"I need an order bot for my shop."}'
+curl localhost:8080/admin/export.csv -H "X-Admin-Secret: $ADMIN_SECRET" -o leads.csv
 ```
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `HOST` / `PORT` | `127.0.0.1` / `8080` | Listen address |
+| `DB_PATH` | `leads.db` | SQLite file |
+| `WEBHOOK_SECRET` | none (webhook off) | 16+ characters |
+| `ADMIN_SECRET` | none (admin off) | 16+ characters |
+| `TELEGRAM_BOT_TOKEN`, `ADMIN_CHAT_ID` | none | Telegram alerts |
+| `SHEETS_WEBHOOK_URL` | none | Google Sheet push |
+| `TRUST_PROXY` | off | Set to `1` only behind your own reverse proxy |
+
+## Google Sheet push (optional)
+
+In a sheet, open Extensions → Apps Script, add this, then deploy as a web app that runs as you and accepts anyone. Put its URL in `SHEETS_WEBHOOK_URL` and keep the URL private: whoever has it can add rows.
+
+```javascript
+function doPost(e) {
+  const d = JSON.parse(e.postData.contents);
+  SpreadsheetApp.getActiveSpreadsheet().getSheets()[0].appendRow(
+    [d.id, new Date(d.created_at * 1000), d.name, d.contact, d.service, d.budget, d.message, d.source]);
+  return ContentService.createTextOutput("ok");
+}
+```
+
+## Deploy on a small VPS
+
+Point your domain's DNS at the server and open ports 80 and 443.
+
+```bash
+cp .env.example .env && chmod 600 .env   # fill in values and DOMAIN
+docker compose -f compose.yaml -f compose.https.yaml up -d --build
+docker compose logs -f
+```
+
+Backup (copy the file off the server):
+
+```bash
+docker compose exec leads python app.py backup /data/backup.db
+docker compose cp leads:/data/backup.db ./backup.db
+```
+
+Delete one person's data: `docker compose exec leads python app.py delete @their_handle`. This does not remove copies in Telegram, Sheets or backups.
+
+## Limits
+
+- Not a CRM: no lead statuses or follow-up reminders.
+- Leads are stored unencrypted.
+- A delivery can rarely repeat, for example after a timeout.
+- Run one instance. Rate limits reset on restart.
+- The honeypot stops only simple bots.
 
 ## Tests
 
@@ -69,20 +100,10 @@ curl localhost:8080/admin/export.csv -H 'X-Admin-Secret: change-me'
 python3 -m unittest -v
 ```
 
-Validation, honeypot, secret check, rate limiting, deduplication,
-notification formatting (mocked sender), and CSV safety are covered.
-
-## Deploy on a small VPS
-
-```bash
-cp .env.example .env   # fill in real values
-docker compose up -d --build
-```
-
-Put it behind HTTPS (Caddy/Nginx) before using it with real visitors.
-
 ## Custom builds
 
-Form-to-Telegram/Sheets/CRM automations, landing pages with lead alerts, and
-API workflows can be scoped in writing before work starts. Communication is
-text-only and asynchronous.
+Form-to-Telegram, Sheets or CRM automations from 80 USDT, with scope, price and delivery time agreed in writing. Communication is text-only and asynchronous.
+
+## License
+
+MIT
